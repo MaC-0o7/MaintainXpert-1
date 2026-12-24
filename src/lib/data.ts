@@ -3,7 +3,7 @@ export type AssetStatus = "Operational" | "Under maintenance" | "Down" | "Retire
 export type WorkStatus = "Open" | "In progress" | "On hold" | "Completed";
 export type Priority = "Low" | "Medium" | "High" | "Critical";
 export type Asset = { id: string; name: string; tag: string; category: string; plant: string; area: string; manufacturer: string; model: string; serial: string; installDate: string; status: AssetStatus; criticality: "A" | "B" | "C"; meter: number };
-export type WorkOrder = { id: string; title: string; asset: string; type: "Corrective" | "Preventive" | "Inspection"; priority: Priority; status: WorkStatus; assignee: string; dueDate: string; estimatedHours: number; actualHours: number; partsUsed: string[]; comments: string[] };
+export type WorkOrder = { id: string; title: string; asset: string; type: "Corrective" | "Preventive" | "Inspection"; priority: Priority; status: WorkStatus; assignee: string; dueDate: string; estimatedHours: number; actualHours: number; partsUsed: string[]; comments: string[]; createdBy?: string; completedDate?: string };
 export type Part = { id: string; name: string; sku: string; stock: number; minimum: number; unitCost: number; location: string };
 export type Schedule = { id: string; title: string; asset: string; frequency: string; nextDate: string; type: "Calendar" | "Usage"; status: string };
 export type Alert = { id: string; title: string; detail: string; level: "Critical" | "Warning" | "Info"; date: string; read: boolean };
@@ -23,7 +23,7 @@ export const seedData: DemoData = {
     { id: "WO-2381", title: "Replace drive belt", asset: "Conveyor Line 4", type: "Corrective", priority: "Critical", status: "In progress", assignee: "Jordan Lee", dueDate: "2026-12-23", estimatedHours: 3, actualHours: 1.5, partsUsed: ["Drive belt 4A"], comments: ["Vibration noted at startup"] },
     { id: "WO-2380", title: "Quarterly press inspection", asset: "Hydraulic Press 02", type: "Preventive", priority: "Medium", status: "Open", assignee: "Sam Rivera", dueDate: "2026-12-25", estimatedHours: 2, actualHours: 0, partsUsed: [], comments: [] },
     { id: "WO-2376", title: "Check compressor pressure", asset: "Air Compressor A", type: "Inspection", priority: "High", status: "On hold", assignee: "Jordan Lee", dueDate: "2026-12-26", estimatedHours: 1, actualHours: 0, partsUsed: [], comments: ["Awaiting gauge delivery"] },
-    { id: "WO-2369", title: "Lubricate spindle", asset: "CNC Milling Center", type: "Preventive", priority: "Low", status: "Completed", assignee: "Sam Rivera", dueDate: "2026-12-20", estimatedHours: 1, actualHours: 0.8, partsUsed: ["Spindle lubricant"], comments: [] },
+    { id: "WO-2369", title: "Lubricate spindle", asset: "CNC Milling Center", type: "Preventive", priority: "Low", status: "Completed", assignee: "Sam Rivera", dueDate: "2026-12-20", estimatedHours: 1, actualHours: 0.8, partsUsed: ["Spindle lubricant"], comments: [], completedDate: "2026-12-20" },
     { id: "WO-2384", title: "Inspect safety interlock", asset: "Hydraulic Press 02", type: "Inspection", priority: "High", status: "Open", assignee: "Taylor Park", dueDate: "2026-12-27", estimatedHours: 1.5, actualHours: 0, partsUsed: [], comments: [] },
   ],
   schedules: [

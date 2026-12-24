@@ -121,7 +121,7 @@ export default function WorkspacePage() {
       const asset: Asset = { id, name: get("name"), tag: get("tag"), category: get("category"), plant: get("plant"), area: get("area"), manufacturer: get("manufacturer"), model: get("model"), serial: get("serial"), installDate: get("installDate") || currentDate(), status: "Operational", criticality: get("criticality") as Asset["criticality"], meter: Number(get("meter") || 0) };
       updateData((p) => ({ ...p, assets: [asset, ...p.assets] }));
     } else if (activeModule === "Work Orders") {
-      const order: WorkOrder = { id, title: get("title"), asset: get("asset"), type: get("type") as WorkOrder["type"], priority: get("priority") as WorkOrder["priority"], status: "Open", assignee: get("assignee"), dueDate: get("dueDate") || currentDate(), estimatedHours: Number(get("estimatedHours") || 1), actualHours: 0, partsUsed: [], comments: [] };
+      const order: WorkOrder = { id, title: get("title"), asset: get("asset"), type: session?.role === "Operator" ? "Corrective" : get("type") as WorkOrder["type"], priority: get("priority") as WorkOrder["priority"], status: "Open", assignee: session?.role === "Operator" ? session.name : get("assignee"), dueDate: get("dueDate") || currentDate(), estimatedHours: Number(get("estimatedHours") || 1), actualHours: 0, partsUsed: [], comments: [], createdBy: session?.name };
       updateData((p) => ({ ...p, workOrders: [order, ...p.workOrders] }));
     } else if (activeModule === "Preventive Maintenance") {
       const schedule: Schedule = { id, title: get("title"), asset: get("asset"), frequency: get("frequency"), nextDate: get("nextDate") || currentDate(), type: get("scheduleType") as Schedule["type"], status: "Scheduled" };
@@ -165,7 +165,7 @@ export default function WorkspacePage() {
           </div></div>
           {loading ? <div className="delayed-loader"><LatticeLoader /></div> :
             activeModule === "Dashboard" ? <Dashboard data={data} go={navigate} /> :
-            activeModule === "Settings" ? <Settings data={data} updateData={updateData} theme={theme} setTheme={changeTheme} resetOpen={() => setResetOpen(true)} /> :
+            activeModule === "Settings" ? <Settings data={data} updateData={updateData} theme={theme} setTheme={changeTheme} resetOpen={() => setResetOpen(true)} canEdit={session.role === "Admin"} /> :
             <ModuleView module={activeModule} data={data} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} page={page} setPage={setPage} view={view} setView={setView} updateData={updateData} openCreate={openCreate} onSelectAsset={(asset) => setSelectedAsset(asset)} session={session} />}
         </motion.div>
       </AnimatePresence>
@@ -224,9 +224,9 @@ function Dashboard({ data, go }: { data: DemoData; go: (module: ModuleName) => v
   const open = data.workOrders.filter((item) => item.status !== "Completed");
   const overdue = data.workOrders.filter((item) => item.status !== "Completed" && item.dueDate < today);
   const down = data.assets.filter((item) => item.status === "Down");
-  const pm = data.workOrders.filter((item) => item.type === "Preventive");
-  const compliant = pm.filter((item) => item.status === "Completed" && item.dueDate >= today).length;
-  const compliance = pm.length ? Math.round(compliant / pm.length * 100) : 100;
+  const pmDue = data.workOrders.filter((item) => item.type === "Preventive" && item.dueDate <= today);
+  const compliant = pmDue.filter((item) => item.status === "Completed" && (item.completedDate || item.dueDate) <= item.dueDate).length;
+  const compliance = pmDue.length ? Math.round(compliant / pmDue.length * 100) : 100;
   const statusCounts = orderStatuses.map((status) => data.workOrders.filter((item) => item.status === status).length);
   const stats = [
     { title: t("dashboard.openOrders"), value: open.length, change: "3 need attention", icon: IconClipboardCheck, tone: "orange" },
@@ -250,7 +250,7 @@ function Dashboard({ data, go }: { data: DemoData; go: (module: ModuleName) => v
 function ModuleView({ module, data, query, setQuery, filter, setFilter, page, setPage, view, setView, updateData, openCreate, onSelectAsset, session }: {
   module: ModuleName; data: DemoData; query: string; setQuery: (value: string) => void; filter: string; setFilter: (value: string) => void; page: number; setPage: (value: number) => void; view: string; setView: (value: string) => void; updateData: (update: (previous: DemoData) => DemoData) => void; openCreate: () => void; onSelectAsset: (asset: Asset) => void; session: Session;
 }) {
-  const rows = useMemo(() => rowsFor(module, data), [module, data]);
+  const rows = useMemo(() => rowsFor(module, data, session), [module, data, session]);
   const shown = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return rows.filter((row) => {
@@ -264,16 +264,37 @@ function ModuleView({ module, data, query, setQuery, filter, setFilter, page, se
   const createAllowed = canAccess(session.role, module, "create");
   const filters = module === "Work Orders" ? ["All", ...orderStatuses] : module === "Assets" ? ["All", "Operational", "Under maintenance", "Down", "Retired"] : module === "Alerts" ? ["All", "Unread", "Read"] : module === "Spare Parts" ? ["All", "Low stock"] : module === "Inspections" ? ["All", "Pass", "Fail"] : ["All"];
   const csvRows = shown.map((row) => row.columns.join(","));
+  const completedRepairs = data.workOrders.filter((item) => item.type === "Corrective" && item.status === "Completed");
+  const mttr = completedRepairs.reduce((sum, item) => sum + item.actualHours, 0) / Math.max(1, completedRepairs.length);
+  const downtimeHours = data.downtime.reduce((sum, event) => {
+    const start = new Date(event.start).getTime();
+    const end = event.end ? new Date(event.end).getTime() : Date.now();
+    return sum + (Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) / 3_600_000 : 0);
+  }, 0);
+  const failures = data.downtime.length;
+  const operatingHours = Math.max(0, data.assets.filter((asset) => asset.status !== "Retired").length * 720 - downtimeHours);
+  const mtbf = failures ? operatingHours / failures : 0;
   const metricCards = module === "Reports" ? [
-    { title: "Mean time to repair", value: `${Math.max(1, Math.round(data.workOrders.filter((x) => x.status === "Completed").reduce((s, x) => s + x.actualHours, 0) / Math.max(1, data.workOrders.filter((x) => x.status === "Completed").length) * 10) / 10)} hrs`, help: "MTTR across completed repairs" },
-    { title: "Mean time between failures", value: "312 hrs", help: "Based on recorded downtime events" },
+    { title: "Mean time to repair", value: `${Math.round(mttr * 10) / 10} hrs`, help: "Total completed corrective repair hours ÷ repairs" },
+    { title: "Mean time between failures", value: `${Math.round(mtbf)} hrs`, help: "Operating hours ÷ recorded downtime events" },
     { title: "PM compliance", value: `${Math.round(data.workOrders.filter((x) => x.type === "Preventive" && x.status === "Completed").length / Math.max(1, data.workOrders.filter((x) => x.type === "Preventive").length) * 100)}%`, help: "Preventive orders completed on time" },
   ] : module === "Downtime" ? [
     { title: "Events this month", value: String(data.downtime.length), help: "Logged across all assets" },
     { title: "Open events", value: String(data.downtime.filter((x) => !x.end).length), help: "Assets currently impacted" },
     { title: "Mean time to repair", value: `${Math.max(1, Math.round(data.workOrders.filter((x) => x.status === "Completed").reduce((s, x) => s + x.actualHours, 0) / Math.max(1, data.workOrders.filter((x) => x.status === "Completed").length) * 10) / 10)} hrs`, help: "Average repair duration" },
   ] : null;
-  const changeStatus = (id: string, next: string) => updateData((p) => ({ ...p, workOrders: p.workOrders.map((w) => w.id === id ? { ...w, status: next as WorkStatus, actualHours: next === "Completed" && !w.actualHours ? w.estimatedHours : w.actualHours } : w) }));
+  const changeStatus = (id: string, next: string) => {
+    const current = data.workOrders.find((item) => item.id === id);
+    if (!current) return;
+    let actualHours = current.actualHours;
+    if (next === "Completed") {
+      const entered = window.prompt("Enter actual repair hours", String(current.actualHours || current.estimatedHours));
+      if (entered === null) return;
+      actualHours = Number(entered);
+      if (!Number.isFinite(actualHours) || actualHours < 0) { toast.error("Actual hours must be a valid non-negative number."); return; }
+    }
+    updateData((p) => ({ ...p, workOrders: p.workOrders.map((w) => w.id === id ? { ...w, status: next as WorkStatus, actualHours, completedDate: next === "Completed" ? currentDate() : undefined } : w) }));
+  };
   const toggleAlert = (id: string) => updateData((p) => ({ ...p, alerts: p.alerts.map((a) => a.id === id ? { ...a, read: !a.read } : a) }));
   const adjustStock = (id: string, amount: number) => updateData((p) => ({ ...p, parts: p.parts.map((x) => x.id === id ? { ...x, stock: Math.max(0, x.stock + amount) } : x) }));
   const finishDowntime = (id: string) => updateData((p) => ({ ...p, downtime: p.downtime.map((x) => x.id === id ? { ...x, end: new Date().toISOString().slice(0, 16) } : x) }));
@@ -307,9 +328,9 @@ function ModuleView({ module, data, query, setQuery, filter, setFilter, page, se
 }
 
 type Row = { id: string; search: string; status?: string; priority?: string; columns: string[]; cells: ReactNode[] };
-function rowsFor(module: ModuleName, data: DemoData): Row[] {
+function rowsFor(module: ModuleName, data: DemoData, session: Session): Row[] {
   if (module === "Assets") return data.assets.map((a) => ({ id: a.id, search: `${a.name} ${a.tag} ${a.category} ${a.plant} ${a.area} ${a.manufacturer}`, status: a.status, columns: [a.id, a.name, a.tag, a.category, a.plant, a.status, a.criticality], cells: [<span className="mono" key="id">{a.id}</span>, <span className="asset-name-cell" key="name"><b>{a.name}</b><small>{a.manufacturer} · {a.model}</small></span>, <span className="mono" key="tag">{a.tag}</span>, a.category, a.plant, <StatusBadge key="status">{a.status}</StatusBadge>, <Badge key="crit" tone={a.criticality === "A" ? "red" : a.criticality === "B" ? "amber" : "grey"}>Class {a.criticality}</Badge>] }));
-  if (module === "Work Orders") return data.workOrders.map((w) => ({ id: w.id, search: `${w.id} ${w.title} ${w.asset} ${w.assignee}`, status: w.status, priority: w.priority, columns: [w.id, w.title, w.asset, w.priority, w.status, w.assignee, w.dueDate], cells: [<span className="mono" key="id">{w.id}</span>, <span className="order-name-cell" key="title"><b>{w.title}</b><small>{w.type} · {w.estimatedHours}h est.</small></span>, w.asset, <PriorityBadge key="priority">{w.priority}</PriorityBadge>, <StatusBadge key="status">{statusLabel(w.status)}</StatusBadge>, w.assignee, <span className={w.dueDate < currentDate() && w.status !== "Completed" ? "overdue-date" : ""} key="due">{w.dueDate}</span>] }));
+  if (module === "Work Orders") return data.workOrders.filter((w) => session.role === "Technician" ? w.assignee === session.name || w.createdBy === session.name : session.role === "Operator" ? w.createdBy === session.name : true).map((w) => ({ id: w.id, search: `${w.id} ${w.title} ${w.asset} ${w.assignee}`, status: w.status, priority: w.priority, columns: [w.id, w.title, w.asset, w.priority, w.status, w.assignee, w.dueDate], cells: [<span className="mono" key="id">{w.id}</span>, <span className="order-name-cell" key="title"><b>{w.title}</b><small>{w.type} · {w.estimatedHours}h est.</small></span>, w.asset, <PriorityBadge key="priority">{w.priority}</PriorityBadge>, <StatusBadge key="status">{statusLabel(w.status)}</StatusBadge>, w.assignee, <span className={w.dueDate < currentDate() && w.status !== "Completed" ? "overdue-date" : ""} key="due">{w.dueDate}</span>] }));
   if (module === "Preventive Maintenance") return data.schedules.map((s) => ({ id: s.id, search: `${s.id} ${s.title} ${s.asset} ${s.frequency}`, status: s.status, columns: [s.id, s.title, s.asset, s.type, s.frequency, s.nextDate, s.status], cells: [<span className="mono" key="id">{s.id}</span>, <b key="title">{s.title}</b>, s.asset, <Badge key="type" tone={s.type === "Calendar" ? "blue" : "neutral"}>{s.type}</Badge>, s.frequency, s.nextDate, <StatusBadge key="status">{s.status}</StatusBadge>] }));
   if (module === "Spare Parts") return data.parts.map((p) => ({ id: p.id, search: `${p.name} ${p.sku} ${p.location}`, status: p.stock <= p.minimum ? "Low stock" : "In stock", columns: [p.id, p.name, p.sku, String(p.stock), String(p.minimum), p.unitCost.toFixed(2), p.location], cells: [<span className="mono" key="id">{p.id}</span>, <b key="name">{p.name}</b>, <span className="mono" key="sku">{p.sku}</span>, <span className={p.stock <= p.minimum ? "stock-low" : ""} key="stock">{p.stock} units</span>, `${p.minimum} units`, `$${p.unitCost.toFixed(2)}`, p.location] }));
   if (module === "Downtime") return data.downtime.map((d) => ({ id: d.id, search: `${d.id} ${d.asset} ${d.cause}`, status: d.end ? "Resolved" : "Open", columns: [d.id, d.asset, d.cause, d.start.replace("T", " "), d.end ? d.end.replace("T", " ") : "Ongoing"], cells: [<span className="mono" key="id">{d.id}</span>, <b key="asset">{d.asset}</b>, d.cause, d.start.replace("T", " "), d.end ? d.end.replace("T", " ") : <StatusBadge key="ongoing">Down</StatusBadge>] }));
@@ -354,14 +375,14 @@ function CreateForm({ module, data, onSubmit, onCancel }: { module: ModuleName; 
   return <form className="record-form" onSubmit={onSubmit}><div className="form-grid">{fields.map((field) => <label key={field.key} className={`form-label ${field.key === "notes" ? "full-field" : ""}`}>{field.label}{field.options ? <Select name={field.key} required={field.required}>{field.options.map((option) => <option key={option}>{option}</option>)}</Select> : field.key === "notes" ? <Textarea name={field.key} rows={3} /> : <Input name={field.key} type={field.type || "text"} required={field.required} min={field.type === "number" ? 0 : undefined} defaultValue={field.type === "date" ? currentDate() : undefined} />}</label>)}</div><div className="dialog-actions"><Button type="button" variant="secondary" onClick={onCancel}>{t("action.cancel")}</Button><Button type="submit"><IconCheck size={17} /> Save record</Button></div></form>;
 }
 
-function Settings({ data, updateData, theme, setTheme, resetOpen }: { data: DemoData; updateData: (update: (previous: DemoData) => DemoData) => void; theme: string; setTheme: (value: string) => void; resetOpen: () => void }) {
+function Settings({ data, updateData, theme, setTheme, resetOpen, canEdit }: { data: DemoData; updateData: (update: (previous: DemoData) => DemoData) => void; theme: string; setTheme: (value: string) => void; resetOpen: () => void; canEdit: boolean }) {
   const [plant, setPlant] = useState("");
   const [area, setArea] = useState("");
-  const addPlant = (e: FormEvent) => { e.preventDefault(); if (!plant.trim()) return; updateData((p) => ({ ...p, plants: [...p.plants, plant.trim()] })); setPlant(""); toast.success("Plant added."); };
-  const addArea = (e: FormEvent) => { e.preventDefault(); if (!area.trim()) return; updateData((p) => ({ ...p, areas: [...p.areas, area.trim()] })); setArea(""); toast.success("Area added."); };
+  const addPlant = (e: FormEvent) => { e.preventDefault(); if (!canEdit || !plant.trim()) return; updateData((p) => ({ ...p, plants: [...p.plants, plant.trim()] })); setPlant(""); toast.success("Plant added."); };
+  const addArea = (e: FormEvent) => { e.preventDefault(); if (!canEdit || !area.trim()) return; updateData((p) => ({ ...p, areas: [...p.areas, area.trim()] })); setArea(""); toast.success("Area added."); };
   return <div className="settings-grid"><Card className="settings-card"><div className="settings-heading"><span className="settings-icon"><IconSun size={19} /></span><div><h3>Appearance</h3><p>Choose how EquipExpert looks on this device.</p></div></div><ThemeToggle theme={theme} setTheme={setTheme} /></Card>
-    <Card className="settings-card"><div className="settings-heading"><span className="settings-icon"><IconBuildingFactory2 size={19} /></span><div><h3>Plants and areas</h3><p>Organize equipment by facility and location.</p></div></div><div className="settings-lists"><div><b>Plants</b>{data.plants.map((item) => <span key={item}>{item}</span>)}<form className="inline-add" onSubmit={addPlant}><Input aria-label="New plant name" placeholder="New plant name" value={plant} onChange={(e) => setPlant(e.target.value)} /><Button type="submit" variant="secondary" disabled={!plant.trim()}><IconPlus size={16} /> Add</Button></form></div><div><b>Areas</b>{data.areas.map((item) => <span key={item}>{item}</span>)}<form className="inline-add" onSubmit={addArea}><Input aria-label="New area name" placeholder="New area name" value={area} onChange={(e) => setArea(e.target.value)} /><Button type="submit" variant="secondary" disabled={!area.trim()}><IconPlus size={16} /> Add</Button></form></div></div></Card>
-    <Card className="settings-card settings-profile"><div className="settings-heading"><span className="settings-icon"><IconUsers size={19} /></span><div><h3>Demo workspace</h3><p>Local-only demo data stored in this browser.</p></div></div><div className="settings-facts"><span>Assets<b>{data.assets.length}</b></span><span>Work orders<b>{data.workOrders.length}</b></span><span>Team members<b>{data.users.length}</b></span></div><Button variant="danger" onClick={resetOpen}><IconRefresh size={17} /> {t("action.reset")}</Button></Card></div>;
+    <Card className="settings-card"><div className="settings-heading"><span className="settings-icon"><IconBuildingFactory2 size={19} /></span><div><h3>Plants and areas</h3><p>Organize equipment by facility and location.</p></div></div><div className="settings-lists"><div><b>Plants</b>{data.plants.map((item) => <span key={item}>{item}</span>)}{canEdit && <form className="inline-add" onSubmit={addPlant}><Input aria-label="New plant name" placeholder="New plant name" value={plant} onChange={(e) => setPlant(e.target.value)} /><Button type="submit" variant="secondary" disabled={!plant.trim()}><IconPlus size={16} /> Add</Button></form>}</div><div><b>Areas</b>{data.areas.map((item) => <span key={item}>{item}</span>)}{canEdit && <form className="inline-add" onSubmit={addArea}><Input aria-label="New area name" placeholder="New area name" value={area} onChange={(e) => setArea(e.target.value)} /><Button type="submit" variant="secondary" disabled={!area.trim()}><IconPlus size={16} /> Add</Button></form>}</div></div></Card>
+    <Card className="settings-card settings-profile"><div className="settings-heading"><span className="settings-icon"><IconUsers size={19} /></span><div><h3>Demo workspace</h3><p>Local-only demo data stored in this browser.</p></div></div><div className="settings-facts"><span>Assets<b>{data.assets.length}</b></span><span>Work orders<b>{data.workOrders.length}</b></span><span>Team members<b>{data.users.length}</b></span></div>{canEdit && <Button variant="danger" onClick={resetOpen}><IconRefresh size={17} /> {t("action.reset")}</Button>}</Card></div>;
 }
 
 function getDescription(module: ModuleName) {
