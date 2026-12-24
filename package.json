@@ -1,0 +1,37 @@
+{
+  "name": "equipexpert",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit"
+  },
+  "dependencies": {
+    "@hookform/resolvers": "latest",
+    "@tabler/icons-react": "latest",
+    "@tanstack/react-table": "latest",
+    "date-fns": "latest",
+    "motion": "latest",
+    "next": "^15.5.7",
+    "qrcode.react": "latest",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-hook-form": "latest",
+    "recharts": "latest",
+    "sonner": "latest",
+    "tailwind-merge": "latest",
+    "tailwindcss": "^4.1.17",
+    "zod": "latest",
+    "clsx": "latest"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "postcss": "^8.5.6",
+    "typescript": "^5.9.3"
+  }
+}
